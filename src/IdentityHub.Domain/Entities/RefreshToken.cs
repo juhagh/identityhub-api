@@ -4,12 +4,12 @@ public sealed class RefreshToken
 {
     public required Guid Id { get; init; }
     public required Guid UserId { get; init; }
-    public required string Token { get; init; }
+    public required string TokenHash { get; init; }
     public required DateTime CreatedAt { get; init; }
     public required DateTime ExpiresAt { get; init; }
     public required DateTime SessionStartedAt { get; init; }
     
-    public string? ReplacedByToken { get; private set; }
+    public string? ReplacedByTokenHash { get; private set; }
     public DateTime? RevokedAt { get; private set; }
     
     public bool IsExpiredAt(DateTime utcNow)
@@ -27,12 +27,12 @@ public sealed class RefreshToken
     
     public static RefreshToken Issue(
         Guid userId, 
-        string refreshTokenValue, 
+        string refreshTokenHash, 
         DateTime expiresAt, 
         DateTime sessionStartedAt, 
         DateTime issuedAt)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(refreshTokenValue);
+        ArgumentException.ThrowIfNullOrWhiteSpace(refreshTokenHash);
         
         if (userId == Guid.Empty)
             throw new ArgumentException(
@@ -65,14 +65,14 @@ public sealed class RefreshToken
         {
             Id = Guid.NewGuid(),
             UserId = userId,
-            Token = refreshTokenValue,
+            TokenHash = refreshTokenHash,
             CreatedAt = issuedAt,
             ExpiresAt = expiresAt,
             SessionStartedAt = sessionStartedAt
         };
     }
 
-    public void Revoke(DateTime revokedAt, string? replacedByToken = null)
+    public void Revoke(DateTime revokedAt, string? replacedByTokenHash = null)
     {
         // Idempotent: revoking an already-revoked token is a no-op, so bulk
         // revocation (reuse-detection response) never throws mid-loop.
@@ -86,7 +86,7 @@ public sealed class RefreshToken
                 "Revocation date cannot be default or earlier than the issue date.");
         }
         
-        ReplacedByToken = replacedByToken;
+        ReplacedByTokenHash = replacedByTokenHash;
         RevokedAt = revokedAt;
     }
 

@@ -14,8 +14,9 @@ public sealed class RefreshTokenTests
         // Arrange
         var now = DateTime.UtcNow;
         var userId = Guid.NewGuid();
-        var token = Convert.ToBase64String(
+        var accessToken = Convert.ToBase64String(
             RandomNumberGenerator.GetBytes(64));
+        var refreshTokenHash = "refresh-token-hash";
 
         var expiresAt = now.AddMinutes(5);
         var sessionStartedAt = now;
@@ -24,7 +25,7 @@ public sealed class RefreshTokenTests
         // Act
         var refreshToken = RefreshToken.Issue(
             userId,
-            token,
+            refreshTokenHash,
             expiresAt,
             sessionStartedAt,
             issuedStartedAt);
@@ -32,13 +33,13 @@ public sealed class RefreshTokenTests
         // Assert
         Assert.NotEqual(Guid.Empty, refreshToken.Id);
         Assert.Equal(userId, refreshToken.UserId);
-        Assert.Equal(token, refreshToken.Token);
+        Assert.Equal(refreshTokenHash, refreshToken.TokenHash);
         Assert.Equal(expiresAt, refreshToken.ExpiresAt);
         Assert.Equal(sessionStartedAt, refreshToken.SessionStartedAt);
 
         Assert.False(refreshToken.IsRevoked);
         Assert.Null(refreshToken.RevokedAt);
-        Assert.Null(refreshToken.ReplacedByToken);
+        Assert.Null(refreshToken.ReplacedByTokenHash);
         Assert.True(refreshToken.IsActiveAt(now));
     }
     
@@ -72,13 +73,13 @@ public sealed class RefreshTokenTests
         // Arrange
         var userId = Guid.NewGuid();
         var randomBytes = RandomNumberGenerator.GetBytes(64);
-        var token = Convert.ToBase64String(randomBytes);
+        var refreshTokenHash = Convert.ToBase64String(randomBytes);
         var expiresAt = DateTime.UtcNow.AddMinutes(5);
         var issuedAt = DateTime.UtcNow;
         DateTime sessionStartedAt = default;
         
         // Act/Assert
-        Assert.Throws<ArgumentOutOfRangeException>(() => RefreshToken.Issue(userId, token, expiresAt, sessionStartedAt, issuedAt));
+        Assert.Throws<ArgumentOutOfRangeException>(() => RefreshToken.Issue(userId, refreshTokenHash, expiresAt, sessionStartedAt, issuedAt));
     }
     
     [Fact]
@@ -88,12 +89,12 @@ public sealed class RefreshTokenTests
         var issuedAt = FixedUtcNow.UtcDateTime;
         
         var revokedAt = issuedAt.AddMinutes(1);
-        var replacementToken = "replacement-token";
+        var replacementTokenHash = "replacement-token-hash";
         
         var sessionStartedAt = issuedAt;
 
         var refreshToken = CreateToken(
-            refreshTokenValue: replacementToken,
+            refreshTokenHash: replacementTokenHash,
             sessionStartedAt: sessionStartedAt,
             expiresAt: issuedAt.AddDays(7),
             issuedAt: issuedAt);
@@ -101,12 +102,12 @@ public sealed class RefreshTokenTests
         // Act
         refreshToken.Revoke(
             revokedAt: revokedAt, 
-            replacedByToken: replacementToken);
+            replacedByTokenHash: replacementTokenHash);
         
         // Assert
         Assert.True(refreshToken.IsRevoked);
         Assert.NotNull(refreshToken.RevokedAt);
-        Assert.Equal(replacementToken, refreshToken.ReplacedByToken);
+        Assert.Equal(replacementTokenHash, refreshToken.ReplacedByTokenHash);
         Assert.Equal(sessionStartedAt, refreshToken.SessionStartedAt);
     }
     
@@ -129,25 +130,25 @@ public sealed class RefreshTokenTests
         
         refreshToken.Revoke(
             revokedAt: revokedAt, 
-            replacedByToken: firstReplacementToken);
+            replacedByTokenHash: firstReplacementToken);
         
         var originalRevokedAt = refreshToken.RevokedAt;
         
         // Act
         refreshToken.Revoke(
             revokedAt: revokedAt,
-            replacedByToken: secondReplacementToken);
+            replacedByTokenHash: secondReplacementToken);
         
         // Assert
         Assert.True(refreshToken.IsRevoked);
         Assert.Equal(originalRevokedAt, refreshToken.RevokedAt);
-        Assert.Equal(firstReplacementToken, refreshToken.ReplacedByToken);
+        Assert.Equal(firstReplacementToken, refreshToken.ReplacedByTokenHash);
         Assert.Equal(sessionStartedAt, refreshToken.SessionStartedAt);
     }
 
     private static RefreshToken CreateToken(
         Guid? userId = null, 
-        string? refreshTokenValue = null, 
+        string? refreshTokenHash = null, 
         DateTime? expiresAt = null, 
         DateTime? sessionStartedAt = null, 
         DateTime? issuedAt = null)
@@ -156,7 +157,7 @@ public sealed class RefreshTokenTests
         
         return RefreshToken.Issue(
             userId ?? Guid.NewGuid(),
-            refreshTokenValue ?? Convert.ToBase64String(RandomNumberGenerator.GetBytes(64)),
+            refreshTokenHash ?? Convert.ToBase64String(RandomNumberGenerator.GetBytes(64)),
             expiresAt ?? now.AddDays(7),
             sessionStartedAt ?? now,
             issuedAt ?? now);

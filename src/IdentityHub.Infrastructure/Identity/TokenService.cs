@@ -65,4 +65,12 @@ internal sealed class TokenService : ITokenService
 
         return refreshToken;
     }
+
+    public string HashToken(string token)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(token);
+        
+        return Convert.ToBase64String(
+            SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+    }
 }

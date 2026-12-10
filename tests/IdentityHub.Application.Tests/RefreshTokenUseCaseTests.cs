@@ -55,24 +55,30 @@ public sealed class RefreshTokenUseCaseTests
         var userId = Guid.NewGuid();
         var email = "test@example.com";
         
-        var oldRefreshTokenValue = "old-refresh-token";
-        var newRefreshTokenValue = "new-refresh-token";
+        var oldRefreshTokenValue = "old-refresh-token-value";
+        var oldRefreshTokenHash = "old-refresh-token-hash";
+        var newRefreshTokenValue = "new-refresh-token-value";
+        var newRefreshTokenHash = "new-refresh-token-hash";
         var newAccessToken = "new-access-token";
-        
+                
         IReadOnlyList<string> roles = ["User"];
 
         var sessionStartedAt = utcNow.AddDays(-1);
         
         var oldRefreshToken = RefreshToken.Issue(
             userId: userId,
-            refreshTokenValue: oldRefreshTokenValue,
+            refreshTokenHash: oldRefreshTokenHash,
             expiresAt: utcNow.AddDays(7),
             sessionStartedAt: sessionStartedAt,
             issuedAt: utcNow);
 
+        _tokenService
+            .HashToken(oldRefreshTokenValue)
+            .Returns(oldRefreshTokenHash);
+        
         _refreshTokenRepository
-            .GetByTokenAsync(
-                oldRefreshTokenValue,
+            .GetByTokenHashAsync(
+                oldRefreshTokenHash,
                 Arg.Any<CancellationToken>())
             .Returns(oldRefreshToken);
 
@@ -91,6 +97,10 @@ public sealed class RefreshTokenUseCaseTests
         _tokenService
             .GenerateRefreshTokenValue()
             .Returns(newRefreshTokenValue);
+        
+        _tokenService
+            .HashToken(newRefreshTokenValue)
+            .Returns(newRefreshTokenHash);
         
         RefreshToken? addedRefreshToken = null;
 
@@ -123,13 +133,13 @@ public sealed class RefreshTokenUseCaseTests
         // Assert: old token was rotated
         Assert.True(oldRefreshToken.IsRevoked);
         Assert.Equal(
-            newRefreshTokenValue,
-            oldRefreshToken.ReplacedByToken);
+            newRefreshTokenHash,
+            oldRefreshToken.ReplacedByTokenHash);
         
         // Assert: new token passed to repository
         Assert.NotNull(addedRefreshToken);
         Assert.Equal(userId, addedRefreshToken.UserId);
-        Assert.Equal(newRefreshTokenValue, addedRefreshToken.Token);
+        Assert.Equal(newRefreshTokenHash, addedRefreshToken.TokenHash);
         Assert.Equal(sessionStartedAt, addedRefreshToken.SessionStartedAt);
         Assert.True(addedRefreshToken.IsActiveAt(utcNow));
         
@@ -139,7 +149,7 @@ public sealed class RefreshTokenUseCaseTests
             Arg.Any<CancellationToken>());
 
         await _refreshTokenRepository.Received(1).SaveChangesAsync(
-            Arg.Any<CancellationToken>());   
+            Arg.Any<CancellationToken>());
     }
     
     [Fact]
@@ -153,30 +163,31 @@ public sealed class RefreshTokenUseCaseTests
         var userId = Guid.NewGuid();
         
         var revokedRefreshTokenValue = "revoked-refresh-token-value";
-        var firstActiveRefreshTokenValue = "first-active-refresh-token-value";
-        var secondActiveRefreshTokenValue = "second-active-refresh-token-value";
+        var revokedRefreshTokenHash = "revoked-refresh-token-value-hash";
+        var firstActiveRefreshTokenHash = "first-active-refresh-token-hash";
+        var secondActiveRefreshTokenHash = "second-active-refresh-token-hash";
     
         var revokedRefreshToken = RefreshToken.Issue(
             userId: userId,
-            refreshTokenValue: revokedRefreshTokenValue,
+            refreshTokenHash: revokedRefreshTokenHash,
             expiresAt: utcNow.AddDays(7),
             sessionStartedAt: utcNow.AddDays(-2),
             issuedAt: utcNow);
         
         revokedRefreshToken.Revoke(
             revokedAt: revokedAt, 
-            replacedByToken: firstActiveRefreshTokenValue);
+            replacedByTokenHash: firstActiveRefreshTokenHash);
         
         var firstRefreshToken = RefreshToken.Issue(
             userId: userId,
-            refreshTokenValue: firstActiveRefreshTokenValue,
+            refreshTokenHash: firstActiveRefreshTokenHash,
             expiresAt: utcNow.AddDays(7),
             sessionStartedAt: utcNow.AddDays(-2),
             issuedAt: utcNow);
         
         var secondRefreshToken = RefreshToken.Issue(
             userId: userId,
-            refreshTokenValue: secondActiveRefreshTokenValue,
+            refreshTokenHash: secondActiveRefreshTokenHash,
             expiresAt: utcNow.AddDays(7),
             sessionStartedAt: utcNow.AddDays(-1),
             issuedAt: utcNow);
@@ -187,9 +198,13 @@ public sealed class RefreshTokenUseCaseTests
             secondRefreshToken
         ];
         
+        _tokenService
+            .HashToken(revokedRefreshTokenValue)
+            .Returns(revokedRefreshTokenHash);
+        
         _refreshTokenRepository
-            .GetByTokenAsync(
-                revokedRefreshTokenValue,
+            .GetByTokenHashAsync(
+                revokedRefreshTokenHash,
                 Arg.Any<CancellationToken>())
             .Returns(revokedRefreshToken);
     
@@ -199,6 +214,10 @@ public sealed class RefreshTokenUseCaseTests
                 utcNow,
                 Arg.Any<CancellationToken>())
             .Returns(activeRefreshTokens);
+        
+        _refreshTokenRepository
+            .SaveChangesAsync(Arg.Any<CancellationToken>())
+            .Returns(Task.CompletedTask);
         
         // Act
         var result = await _sut.HandleAsync(
@@ -236,7 +255,7 @@ public sealed class RefreshTokenUseCaseTests
         await _identityService
             .DidNotReceive()
             .GetEmailAsync(Arg.Any<Guid>());
-    
+        
         _tokenService
             .DidNotReceive()
             .GenerateRefreshTokenValue();
@@ -251,17 +270,22 @@ public sealed class RefreshTokenUseCaseTests
         var userId = Guid.NewGuid();
         
         var expiredRefreshTokenValue = "expired-refresh-token-value";
+        var expiredRefreshTokenHash = "expired-refresh-token-hash";
     
         var expiredRefreshToken = RefreshToken.Issue(
             userId: userId,
-            refreshTokenValue: expiredRefreshTokenValue,
+            refreshTokenHash: expiredRefreshTokenHash,
             expiresAt: utcNow.AddMinutes(-1),
             sessionStartedAt: utcNow.AddDays(-10),
             issuedAt: utcNow.AddDays(-1));
     
+        _tokenService
+            .HashToken(expiredRefreshTokenValue)
+            .Returns(expiredRefreshTokenHash);
+        
         _refreshTokenRepository
-            .GetByTokenAsync(
-                expiredRefreshTokenValue,
+            .GetByTokenHashAsync(
+                expiredRefreshTokenHash,
                 Arg.Any<CancellationToken>())
             .Returns(expiredRefreshToken);
         
@@ -275,6 +299,11 @@ public sealed class RefreshTokenUseCaseTests
     
         var error = Assert.Single(result.Errors);
         Assert.Equal(TokenErrors.InvalidRefreshToken, error);
+
+        await _refreshTokenRepository
+            .Received(1)
+            .GetByTokenHashAsync(expiredRefreshTokenHash,
+                Arg.Any<CancellationToken>());
         
         await _refreshTokenRepository
             .DidNotReceive()
@@ -292,8 +321,13 @@ public sealed class RefreshTokenUseCaseTests
     public async Task HandleAsync_ShouldFailWithGenericError_WhenRefreshTokenIsUnknown()
     {
         // Arrange
-        const string unknownRefreshTokenValue = "unknown-refresh-token-value";
+        var unknownRefreshTokenValue = "unknown-refresh-token-value";
+        var unknownRefreshTokenHash = "unknown-refresh-token-value-hash";
 
+        _tokenService
+            .HashToken(unknownRefreshTokenValue)
+            .Returns(unknownRefreshTokenHash);
+        
         // Act
         var result = await _sut.HandleAsync(
             unknownRefreshTokenValue,
@@ -307,8 +341,8 @@ public sealed class RefreshTokenUseCaseTests
 
         await _refreshTokenRepository
             .Received(1)
-            .GetByTokenAsync(
-                unknownRefreshTokenValue,
+            .GetByTokenHashAsync(
+                unknownRefreshTokenHash,
                 Arg.Any<CancellationToken>());
 
         await _refreshTokenRepository
@@ -338,18 +372,23 @@ public sealed class RefreshTokenUseCaseTests
         var utcNow = FixedUtcNow.UtcDateTime;
         var userId = Guid.NewGuid();
         
-        var oldRefreshTokenValue = "old-refresh-token";
+        var oldRefreshTokenValue = "old-refresh-token-value";
+        var oldRefreshTokenHash = "old-refresh-token-hash";
         
         var oldRefreshToken = RefreshToken.Issue(
             userId: userId,
-            refreshTokenValue: oldRefreshTokenValue,
+            refreshTokenHash: oldRefreshTokenHash,
             expiresAt: utcNow.AddDays(7),
             sessionStartedAt: utcNow.AddDays(-30),
             issuedAt: utcNow);
 
+        _tokenService
+            .HashToken(oldRefreshTokenValue)
+            .Returns(oldRefreshTokenHash);
+
         _refreshTokenRepository
-            .GetByTokenAsync(
-                oldRefreshTokenValue,
+            .GetByTokenHashAsync(
+                oldRefreshTokenHash,
                 Arg.Any<CancellationToken>())
             .Returns(oldRefreshToken);
         
@@ -366,8 +405,8 @@ public sealed class RefreshTokenUseCaseTests
         
         await _refreshTokenRepository
             .Received(1)
-            .GetByTokenAsync(
-                oldRefreshTokenValue,
+            .GetByTokenHashAsync(
+                oldRefreshTokenHash,
                 Arg.Any<CancellationToken>());
 
         await _identityService
@@ -400,86 +439,29 @@ public sealed class RefreshTokenUseCaseTests
             .SaveChangesAsync(
                 Arg.Any<CancellationToken>());
     }
-
-    [Fact]
-    public async Task HandleAsync_ShouldRevokeAllActiveTokens_WhenRefreshTokenReuseIsDetected()
+    
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    [InlineData(null)]
+    public async Task HandleAsync_ShouldFailWithGenericError_WhenRefreshTokenIsMissing(string? token)
     {
         // Arrange
-        var utcNow = FixedUtcNow.UtcDateTime;
-
-        var sessionStartedAt = utcNow.AddDays(-2);
-        var revokedAt = utcNow;
-
-        var userId = Guid.NewGuid();
-
-        var revokedRefreshTokenValue = "revoked-refresh-token-value";
-        var firstActiveRefreshTokenValue = "first-active-refresh-token-value";
-        var secondActiveRefreshTokenValue = "second-active-refresh-token-value";
-
-        var revokedRefreshToken = RefreshToken.Issue(
-            userId: userId,
-            refreshTokenValue: revokedRefreshTokenValue,
-            expiresAt: utcNow.AddDays(7),
-            sessionStartedAt: sessionStartedAt,
-            issuedAt: utcNow);
-
-        revokedRefreshToken.Revoke(
-            revokedAt: revokedAt,
-            replacedByToken: firstActiveRefreshTokenValue);
-
-        var firstRefreshToken = RefreshToken.Issue(
-            userId: userId,
-            refreshTokenValue: firstActiveRefreshTokenValue,
-            expiresAt: utcNow.AddDays(7),
-            sessionStartedAt: sessionStartedAt,
-            issuedAt: utcNow);
-
-        var secondRefreshToken = RefreshToken.Issue(
-            userId: userId,
-            refreshTokenValue: secondActiveRefreshTokenValue,
-            expiresAt: utcNow.AddDays(7),
-            sessionStartedAt: utcNow.AddDays(-1),
-            issuedAt: utcNow);
-
-        IReadOnlyList<RefreshToken> activeRefreshTokens =
-        [
-            firstRefreshToken,
-            secondRefreshToken
-        ];
-
-        _refreshTokenRepository
-            .GetByTokenAsync(
-                revokedRefreshTokenValue,
-                Arg.Any<CancellationToken>())
-            .Returns(revokedRefreshToken);
-
-        _refreshTokenRepository
-            .GetActiveByUserIdAsync(
-                userId,
-                utcNow,
-                Arg.Any<CancellationToken>())
-            .Returns(activeRefreshTokens);
-
         // Act
         var result = await _sut.HandleAsync(
-            revokedRefreshTokenValue,
+            token!,
             CancellationToken.None);
 
-        // Assert: returned result
+        // Assert
         Assert.True(result.IsFailure);
 
         var error = Assert.Single(result.Errors);
         Assert.Equal(TokenErrors.InvalidRefreshToken, error);
 
-        Assert.All(
-            activeRefreshTokens,
-            token => Assert.True(token.IsRevoked));
-
         await _refreshTokenRepository
-            .Received(1)
-            .GetActiveByUserIdAsync(
-                userId,
-                utcNow,
+            .DidNotReceive()
+            .GetByTokenHashAsync(
+                Arg.Any<string>(),
                 Arg.Any<CancellationToken>());
 
         await _refreshTokenRepository
@@ -489,7 +471,7 @@ public sealed class RefreshTokenUseCaseTests
                 Arg.Any<CancellationToken>());
 
         await _refreshTokenRepository
-            .Received(1)
+            .DidNotReceive()
             .SaveChangesAsync(
                 Arg.Any<CancellationToken>());
 
@@ -500,5 +482,9 @@ public sealed class RefreshTokenUseCaseTests
         _tokenService
             .DidNotReceive()
             .GenerateRefreshTokenValue();
+
+        _tokenService
+            .DidNotReceive()
+            .HashToken(Arg.Any<string>());
     }
 }

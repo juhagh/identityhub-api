@@ -33,8 +33,13 @@ public sealed class RefreshTokenUseCase
     public async Task<Result<AuthenticationResult>> HandleAsync(string refreshTokenValue, CancellationToken ct)
     {
         var utcNow = _timeProvider.GetUtcNow().UtcDateTime;
+
+        if (string.IsNullOrWhiteSpace(refreshTokenValue))
+            return Result<AuthenticationResult>.Failure(TokenErrors.InvalidRefreshToken);
         
-        var refreshToken = await _refreshTokenRepository.GetByTokenAsync(refreshTokenValue, ct);
+        var refreshTokenHash = _tokenService.HashToken(refreshTokenValue);
+        
+        var refreshToken = await _refreshTokenRepository.GetByTokenHashAsync(refreshTokenHash, ct);
         if (refreshToken is null)
             return Result<AuthenticationResult>.Failure(TokenErrors.InvalidRefreshToken);
         
@@ -86,17 +91,19 @@ public sealed class RefreshTokenUseCase
         
         var refreshTokenExpiresIn = 
             (long)Math.Floor((expiresAt - utcNow).TotalSeconds);
+
+        var newRefreshTokenHash = _tokenService.HashToken(newRefreshTokenValue);
         
         var newRefreshToken = RefreshToken.Issue(
             userId: refreshToken.UserId,
-            refreshTokenValue: newRefreshTokenValue,
+            refreshTokenHash: newRefreshTokenHash,
             expiresAt: expiresAt,
             sessionStartedAt: refreshToken.SessionStartedAt,
             issuedAt: utcNow);
 
         refreshToken.Revoke(
             revokedAt: utcNow, 
-            replacedByToken: newRefreshToken.Token);
+            replacedByTokenHash: newRefreshToken.TokenHash);
         
         await _refreshTokenRepository.AddAsync(newRefreshToken, ct);
         await _refreshTokenRepository.SaveChangesAsync(ct);
@@ -104,7 +111,7 @@ public sealed class RefreshTokenUseCase
         return Result<AuthenticationResult>.Success(new AuthenticationResult
         (
             AccessToken: newAccessToken,
-            RefreshToken: newRefreshToken.Token,
+            RefreshToken: newRefreshTokenValue,
             AccessTokenExpiresInSeconds: accessTokenExpiresIn,
             RefreshTokenExpiresInSeconds: refreshTokenExpiresIn
         ));

@@ -133,4 +133,27 @@ public sealed class TokenServiceTests
         var expectedExpiry = utcNow.AddMinutes(5);
         Assert.Equal(expectedExpiry, parsedToken.ValidTo);
     }
+
+    [Fact]
+    public void HashToken_ShouldReturnBase64Sha256OfUtf8Token()
+    {
+        var sut = CreateSut();
+        var token = "refresh-token";
+        // printf '%s' 'refresh-token' | openssl dgst -sha256 -binary | base64
+        var expectedTokenHash = "DrF2Q9TpJhFjeDpCCFnJLH0hL6liQQahK1EK++wmYSA=";
+
+        var tokenHash = sut.HashToken(token);
+
+        Assert.Equal(expectedTokenHash, tokenHash);
+    }
+    
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(" ")]
+    public void HashToken_WithMissingInput_ShouldThrow(string? token)
+    {
+        var sut = CreateSut();
+        Assert.ThrowsAny<ArgumentException>(() => sut.HashToken(token!));
+    }
 }

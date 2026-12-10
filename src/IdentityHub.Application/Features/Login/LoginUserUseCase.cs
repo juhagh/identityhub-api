@@ -43,10 +43,12 @@ public sealed class LoginUserUseCase
         
         var refreshTokenLifetimeDays = _authenticationOptions.RefreshTokenLifetimeDays;
         var refreshTokenExpiry = utcNow.AddDays(refreshTokenLifetimeDays);
+
+        var refreshTokenHash = _tokenService.HashToken(refreshTokenValue);
         
         var refreshToken = RefreshToken.Issue(
             userId: userId,
-            refreshTokenValue: refreshTokenValue,
+            refreshTokenHash: refreshTokenHash,
             expiresAt: refreshTokenExpiry,
             sessionStartedAt: utcNow,
             issuedAt: utcNow);
@@ -61,7 +63,7 @@ public sealed class LoginUserUseCase
         var loginResult = new AuthenticationResult
         (
              AccessToken: accessToken,
-             RefreshToken: refreshToken.Token,
+             RefreshToken: refreshTokenValue,
              AccessTokenExpiresInSeconds: (long)accessTokenLifetime.TotalSeconds,
              RefreshTokenExpiresInSeconds: (long)refreshTokenLifetime.TotalSeconds
         );

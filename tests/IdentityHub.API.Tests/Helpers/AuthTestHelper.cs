@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
 using IdentityHub.API.Endpoints.Auth;
 
 namespace IdentityHub.API.Tests.Helpers;
@@ -36,6 +38,12 @@ internal static class AuthTestHelper
             email, 
             loginTokenData.AccessToken, 
             loginTokenData.RefreshToken);
+    }
+
+    public static string HashToken(string token)
+    {
+        return Convert.ToBase64String(
+            SHA256.HashData(Encoding.UTF8.GetBytes(token)));
     }
 
     internal sealed record ApiProblemDetails(

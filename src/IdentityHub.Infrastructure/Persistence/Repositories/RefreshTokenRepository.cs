@@ -13,10 +13,10 @@ internal sealed class RefreshTokenRepository : IRefreshTokenRepository
         _dbContext = dbContext;
     }
 
-    public async Task<RefreshToken?> GetByTokenAsync(string token, CancellationToken ct = default)
+    public async Task<RefreshToken?> GetByTokenHashAsync(string tokenHash, CancellationToken ct = default)
     {
         return await _dbContext.RefreshTokens
-            .SingleOrDefaultAsync(rt => rt.Token == token, ct);
+            .SingleOrDefaultAsync(rt => rt.TokenHash == tokenHash, ct);
     }
 
     public async Task<IReadOnlyList<RefreshToken>> GetActiveByUserIdAsync(Guid userId, DateTime utcNow, CancellationToken ct = default)
