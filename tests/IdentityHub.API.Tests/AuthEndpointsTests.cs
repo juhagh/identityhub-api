@@ -112,6 +112,29 @@ public sealed class AuthEndpointsTests
             problem.ErrorCodes);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(" ")]
+    public async Task Refresh_WithEmptyRefreshToken_ShouldReturnUnauthorizedWithInvalidRefreshTokenError(string? token)
+    {
+        var refreshPayload = new { refreshToken = token };
+        var refreshResponse = await _client.PostAsJsonAsync(
+            "auth/refresh",
+            refreshPayload);
+        
+        Assert.Equal(HttpStatusCode.Unauthorized, refreshResponse.StatusCode);
+        
+        var problem =
+            await refreshResponse.Content.ReadFromJsonAsync<AuthTestHelper.ApiProblemDetails>();
+        
+        Assert.NotNull(problem);
+        Assert.Equal(401, problem.Status);
+        Assert.Contains(
+            "Tokens.InvalidRefreshToken",
+            problem.ErrorCodes);
+    }
+    
     [Fact]
     public async Task Login_WithInvalidPassword_ShouldReturnUnauthorizedWithInvalidCredentialsError()
     {
@@ -287,6 +310,20 @@ public sealed class AuthEndpointsTests
         Assert.Equal(HttpStatusCode.NoContent, logoutResponse.StatusCode);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(" ")]
+    public async Task Logout_WithEmptyRefreshToken_ShouldReturnNoContent(string? token)
+    {
+        var requestPayload = new { refreshToken = token };
+        var logoutResponse = await _client.PostAsJsonAsync(
+            "auth/logout",
+            requestPayload);
+
+        Assert.Equal(HttpStatusCode.NoContent, logoutResponse.StatusCode);
+    }
+    
     [Fact]
     public async Task LogoutAll_WithoutAccessToken_ShouldReturnUnauthorized()
     {

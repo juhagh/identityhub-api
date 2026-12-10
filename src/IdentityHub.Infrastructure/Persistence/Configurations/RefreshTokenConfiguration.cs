@@ -10,12 +10,12 @@ public sealed class RefreshTokenConfiguration : IEntityTypeConfiguration<Refresh
     public void Configure(EntityTypeBuilder<RefreshToken> builder)
     {
         builder.HasKey(b => b.Id);
-        builder.Property(b => b.Token)
+        builder.Property(b => b.TokenHash)
             .IsRequired()
-            .HasMaxLength(256);
-        builder.HasIndex(b => b.Token).IsUnique();
-        builder.Property(b => b.ReplacedByToken)
-            .HasMaxLength(256);
+            .HasMaxLength(128);
+        builder.HasIndex(b => b.TokenHash).IsUnique();
+        builder.Property(b => b.ReplacedByTokenHash)
+            .HasMaxLength(128);
         builder.HasOne<ApplicationUser>()
             .WithMany()
             .HasForeignKey(rt => rt.UserId)

@@ -53,6 +53,8 @@ public sealed class LoginUserUseCaseTests
         var email = "user@example.com";
         var password = "Password123!";
         var roles = new List<string> { "User", "Admin" };
+        var refreshToken = "refresh-token";
+        var refreshTokenHash = "refresh-token-hashed";
 
         _identityService
             .ValidateCredentialsAsync(email, password)
@@ -68,7 +70,11 @@ public sealed class LoginUserUseCaseTests
 
         _tokenService
             .GenerateRefreshTokenValue()
-            .Returns("refresh-token");
+            .Returns(refreshToken);
+
+        _tokenService
+            .HashToken(refreshToken)
+            .Returns(refreshTokenHash);
         
         // Act
         var result = await _sut.LoginAsync(email, password, CancellationToken.None);
@@ -83,7 +89,8 @@ public sealed class LoginUserUseCaseTests
             .Received(1)
             .AddAsync(
                 Arg.Is<RefreshToken>(rt =>
-                    rt!.UserId == userId),
+                    rt!.UserId == userId &&
+                    rt.TokenHash == refreshTokenHash),
                 Arg.Any<CancellationToken>());
         
         await _refreshTokenRepository

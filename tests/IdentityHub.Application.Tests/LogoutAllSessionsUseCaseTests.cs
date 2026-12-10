@@ -32,11 +32,11 @@ public sealed class LogoutAllSessionsUseCaseTests
         var utcNow = FixedUtcNow.UtcDateTime;
         var sessionStartedAt = utcNow.AddDays(-2);
         var issuedAt = utcNow.AddDays(-1);
-        var refreshTokenValue = "refresh-token-value";
+        var refreshTokenHash = "refresh-token-hash";
 
         var refreshToken = RefreshToken.Issue(
             userId: userId,
-            refreshTokenValue: refreshTokenValue,
+            refreshTokenHash: refreshTokenHash,
             expiresAt: utcNow.AddDays(7),
             sessionStartedAt: sessionStartedAt,
             issuedAt: issuedAt);
@@ -72,19 +72,19 @@ public sealed class LogoutAllSessionsUseCaseTests
         var secondSessionStartedAt = utcNow.AddDays(-2);
         var firstIssuedAt = utcNow.AddDays(-1);
         var secondIssuedAt = utcNow.AddHours(-1);
-        var firstRefreshTokenValue = "first-refresh-token-value";
-        var secondRefreshTokenValue = "second-refresh-token-value";
+        var firstRefreshTokenHash = "first-refresh-token-hash";
+        var secondRefreshTokenHash = "second-refresh-token-hash";
         
         var firstRefreshToken = RefreshToken.Issue(
             userId: userId,
-            refreshTokenValue: firstRefreshTokenValue,
+            refreshTokenHash: firstRefreshTokenHash,
             expiresAt: utcNow.AddDays(7),
             sessionStartedAt: firstSessionStartedAt,
             issuedAt: firstIssuedAt);
         
         var secondRefreshToken = RefreshToken.Issue(
             userId: userId,
-            refreshTokenValue: secondRefreshTokenValue,
+            refreshTokenHash: secondRefreshTokenHash,
             expiresAt: utcNow.AddDays(7),
             sessionStartedAt: secondSessionStartedAt,
             issuedAt: secondIssuedAt);
