@@ -3,6 +3,9 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using IdentityHub.API.Endpoints.Auth;
 using IdentityHub.API.Tests.Helpers;
+using IdentityHub.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace IdentityHub.API.Tests;
 
@@ -10,9 +13,11 @@ namespace IdentityHub.API.Tests;
 public sealed class AuthEndpointsTests
 {
     private readonly HttpClient _client;
+    private readonly IdentityHubWebApplicationFactory _factory;
     
     public AuthEndpointsTests(IdentityHubWebApplicationFactory factory)
     {
+        _factory = factory;
         _client = factory.CreateClient();
     }
     
@@ -212,6 +217,37 @@ public sealed class AuthEndpointsTests
         Assert.NotNull(loginTokenData);
         Assert.False(string.IsNullOrWhiteSpace(loginTokenData.AccessToken));
         Assert.False(string.IsNullOrWhiteSpace(loginTokenData.RefreshToken));
+    }
+    
+    [Fact]
+    public async Task LoginAndRefresh_ShouldStoreRefreshTokenHashes_NotRawValues()
+    {
+        var user = await AuthTestHelper.CreateAuthenticatedUserAsync(_client);
+        var refreshToken = user.RefreshToken;
+        var refreshPayload = new { refreshToken };
+        var refreshResponse = await _client.PostAsJsonAsync(
+            "auth/refresh",
+            refreshPayload);
+        Assert.Equal(HttpStatusCode.OK, refreshResponse.StatusCode);
+        
+        var newRefreshTokenData = await refreshResponse.Content.ReadFromJsonAsync<TokenResponse>();
+        Assert.NotNull(newRefreshTokenData);
+        
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        dbContext.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.NoTracking;
+
+        var oldTokenHash = AuthTestHelper.HashToken(user.RefreshToken);
+        var newTokenHash = AuthTestHelper.HashToken(newRefreshTokenData.RefreshToken);
+        
+        Assert.True(await dbContext.RefreshTokens.AnyAsync(r => r.TokenHash == oldTokenHash));
+        Assert.True(await dbContext.RefreshTokens.AnyAsync(r => r.TokenHash == newTokenHash));
+        Assert.True(await dbContext.RefreshTokens.AnyAsync(r => r.ReplacedByTokenHash == newTokenHash));
+        
+        Assert.False(await dbContext.RefreshTokens.AnyAsync(r => r.TokenHash == user.RefreshToken));
+        Assert.False(await dbContext.RefreshTokens.AnyAsync(r => r.TokenHash == newRefreshTokenData.RefreshToken));
+        Assert.False(await dbContext.RefreshTokens.AnyAsync(r => r.ReplacedByTokenHash == user.RefreshToken));
+        Assert.False(await dbContext.RefreshTokens.AnyAsync(r => r.ReplacedByTokenHash == newRefreshTokenData.RefreshToken));
     }
 
     [Fact]
