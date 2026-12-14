@@ -1,4 +1,5 @@
 using IdentityHub.Application.Common.Errors;
+using IdentityHub.Application.Common.Exceptions;
 using IdentityHub.Application.Common.Interfaces;
 using IdentityHub.Application.Common.Options;
 using IdentityHub.Application.Common.Results;
@@ -6,6 +7,7 @@ using IdentityHub.Application.Features.RefreshTokens;
 using IdentityHub.Domain.Entities;
 using Microsoft.Extensions.Options;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 
 namespace IdentityHub.Application.Tests;
 
@@ -51,49 +53,21 @@ public sealed class RefreshTokenUseCaseTests
     {
         // Arrange
         var utcNow = FixedUtcNow.UtcDateTime;
-        
-        var email = "test@example.com";
-        
+
         var oldRefreshTokenValue = "old-refresh-token-value";
         var newRefreshTokenValue = "new-refresh-token-value";
         var newRefreshTokenHash = "new-refresh-token-hash";
         var newAccessToken = "new-access-token";
-                
-        IReadOnlyList<string> roles = ["User"];
 
         var sessionStartedAt = utcNow.AddDays(-1);
-
         var oldRefreshToken = CreateToken(sessionStartedAt: sessionStartedAt);
-        
-        ArrangeStoredToken(oldRefreshTokenValue, oldRefreshToken);
 
-        _identityService
-            .GetEmailAsync(oldRefreshToken.UserId)
-            .Returns(Result<string>.Success(email));
-
-        _identityService
-            .GetRolesAsync(oldRefreshToken.UserId)
-            .Returns(roles);
-
-        _tokenService
-            .CreateAccessToken(oldRefreshToken.UserId, email, roles)
-            .Returns(newAccessToken);
-
-        _tokenService
-            .GenerateRefreshTokenValue()
-            .Returns(newRefreshTokenValue);
-        
-        _tokenService
-            .HashToken(newRefreshTokenValue)
-            .Returns(newRefreshTokenHash);
-        
-        RefreshToken? addedRefreshToken = null;
-
-        _refreshTokenRepository
-            .AddAsync(
-                Arg.Do<RefreshToken>(token => addedRefreshToken = token),
-                Arg.Any<CancellationToken>())
-            .Returns(Task.CompletedTask);
+        var addedTokens = ArrangeValidRotation(
+            oldRefreshTokenValue,
+            oldRefreshToken,
+            newAccessToken,
+            newRefreshTokenValue,
+            newRefreshTokenHash);
         
         // Act
         var result = await _sut.HandleAsync(
@@ -118,11 +92,49 @@ public sealed class RefreshTokenUseCaseTests
             oldRefreshToken.ReplacedByTokenHash);
         
         // Assert: new token passed to repository
-        Assert.NotNull(addedRefreshToken);
+        var addedRefreshToken = Assert.Single(addedTokens);
         Assert.Equal(oldRefreshToken.UserId, addedRefreshToken.UserId);
         Assert.Equal(newRefreshTokenHash, addedRefreshToken.TokenHash);
         Assert.Equal(sessionStartedAt, addedRefreshToken.SessionStartedAt);
         Assert.True(addedRefreshToken.IsActiveAt(utcNow));
+
+        await _refreshTokenRepository.Received(1).SaveChangesAsync(
+            Arg.Any<CancellationToken>());
+    }
+    
+    [Fact]
+    public async Task HandleAsync_ShouldFailWithGenericError_WhenRotationConflicts()
+    {
+        // Arrange
+        var oldRefreshTokenValue = "old-refresh-token-value";
+        var newRefreshTokenValue = "new-refresh-token-value";
+        var newRefreshTokenHash = "new-refresh-token-hash";
+        var newAccessToken = "new-access-token";
+        
+        var oldRefreshToken = CreateToken();
+        
+        var addedTokens = ArrangeValidRotation(
+            oldRefreshTokenValue,
+            oldRefreshToken,
+            newAccessToken,
+            newRefreshTokenValue,
+            newRefreshTokenHash);
+
+        _refreshTokenRepository
+            .SaveChangesAsync(
+                Arg.Any<CancellationToken>())
+            .ThrowsAsync(new RefreshTokenUpdateConcurrencyException());
+        
+        // Act
+        var result = await _sut.HandleAsync(
+            oldRefreshTokenValue,
+            CancellationToken.None);
+        
+        // Assert
+        Assert.True(result.IsFailure);
+        var error = Assert.Single(result.Errors);
+        Assert.Equal(TokenErrors.InvalidRefreshToken, error);
+        Assert.Single(addedTokens);
         
         // Assert: repository operations occurred
         await _refreshTokenRepository.Received(1).AddAsync(
@@ -131,6 +143,10 @@ public sealed class RefreshTokenUseCaseTests
 
         await _refreshTokenRepository.Received(1).SaveChangesAsync(
             Arg.Any<CancellationToken>());
+        
+        await _refreshTokenRepository
+            .DidNotReceiveWithAnyArgs()
+            .GetActiveByUserIdAsync(default, default, default);
     }
     
     [Fact]
@@ -433,5 +449,47 @@ public sealed class RefreshTokenUseCaseTests
                 token.TokenHash,
                 Arg.Any<CancellationToken>())
             .Returns(token);
+    }
+
+    private List<RefreshToken> ArrangeValidRotation(
+        string oldTokenValue,
+        RefreshToken oldRefreshToken,
+        string newAccessToken,
+        string newTokenValue,
+        string newTokenHash)
+    {
+        var email = "test@example.com";
+        IReadOnlyList<string> roles = ["User"];
+        List<RefreshToken> addedTokens = [];
+        
+        ArrangeStoredToken(oldTokenValue, oldRefreshToken);
+
+        _identityService
+            .GetEmailAsync(oldRefreshToken.UserId)
+            .Returns(Result<string>.Success(email));
+
+        _identityService
+            .GetRolesAsync(oldRefreshToken.UserId)
+            .Returns(roles);
+
+        _tokenService
+            .CreateAccessToken(oldRefreshToken.UserId, email, roles)
+            .Returns(newAccessToken);
+
+        _tokenService
+            .GenerateRefreshTokenValue()
+            .Returns(newTokenValue);
+        
+        _tokenService
+            .HashToken(newTokenValue)
+            .Returns(newTokenHash);
+
+        _refreshTokenRepository
+            .AddAsync(
+                Arg.Do<RefreshToken>(addedTokens.Add),
+                Arg.Any<CancellationToken>())
+            .Returns(Task.CompletedTask);
+
+        return addedTokens;
     }
 }

@@ -3,6 +3,9 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using IdentityHub.API.Endpoints.Auth;
 using IdentityHub.API.Tests.Helpers;
+using IdentityHub.Application.Common.Exceptions;
+using IdentityHub.Application.Common.Interfaces;
+using IdentityHub.Domain.Entities;
 using IdentityHub.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -42,6 +45,86 @@ public sealed class AuthEndpointsTests
         Assert.NotEqual(refreshToken, refreshTokenData.RefreshToken);
     }
 
+    // [Fact]
+    // public async Task Refresh_ParallelRefreshesUsingSameToken_ShouldReturnSingleOKResponse()
+    // {
+    //     int requestCount = 10;
+    //     var user = await AuthTestHelper.CreateAuthenticatedUserAsync(_client);
+    //     
+    //     // Refresh token
+    //     var refreshToken = user.RefreshToken;
+    //     var refreshPayload = new { refreshToken };
+    //     var tasks = Enumerable.Range(0, requestCount)
+    //         .Select(_ => _client.PostAsJsonAsync(
+    //             "auth/refresh",
+    //             refreshPayload))
+    //         .ToList();
+    //
+    //     var responses = await Task.WhenAll(tasks);
+    //
+    //     Assert.Equal(
+    //         1,
+    //         responses.Count(r => r.StatusCode == HttpStatusCode.OK));
+    // }
+
+    [Fact]
+    public async Task ConcurrentRotation_OfSameToken_ShouldPersistOnlyOneReplacement()
+    {
+        var user = await AuthTestHelper.CreateAuthenticatedUserAsync(_client);
+        
+        await using var firstScope = _factory.Services.CreateAsyncScope();
+        var firstRefreshRepository = firstScope.ServiceProvider.GetRequiredService<IRefreshTokenRepository>();
+        
+        await using var secondScope = _factory.Services.CreateAsyncScope();
+        var secondRefreshRepository = secondScope.ServiceProvider.GetRequiredService<IRefreshTokenRepository>();
+
+        var firstToken = await firstRefreshRepository.GetByTokenHashAsync(AuthTestHelper.HashToken(user.RefreshToken));
+        Assert.NotNull(firstToken);
+        var secondToken = await secondRefreshRepository.GetByTokenHashAsync(AuthTestHelper.HashToken(user.RefreshToken));
+        Assert.NotNull(secondToken);
+        Assert.NotSame(firstToken, secondToken);
+
+        var utcNow = DateTime.UtcNow;
+        
+        var firstReplacement = RefreshToken.Issue(
+            userId: firstToken.UserId,
+            refreshTokenHash: "first-new-token-hash",
+            utcNow.AddDays(7),
+            firstToken.SessionStartedAt,
+            issuedAt: utcNow);
+        
+        var secondReplacement = RefreshToken.Issue(
+            userId: secondToken.UserId,
+            refreshTokenHash: "second-new-token-hash",
+            utcNow.AddDays(7),
+            secondToken.SessionStartedAt,
+            issuedAt: utcNow);
+        
+        firstToken.Revoke(utcNow, firstReplacement.TokenHash);
+        secondToken.Revoke(utcNow, secondReplacement.TokenHash);
+        
+        await firstRefreshRepository.AddAsync(firstReplacement, CancellationToken.None);
+        await secondRefreshRepository.AddAsync(secondReplacement, CancellationToken.None);
+        
+        await firstRefreshRepository.SaveChangesAsync(CancellationToken.None);
+        await Assert.ThrowsAsync<RefreshTokenUpdateConcurrencyException>(async () =>
+            await secondRefreshRepository.SaveChangesAsync(CancellationToken.None));
+        
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var dbContext = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        dbContext.ChangeTracker.QueryTrackingBehavior = QueryTrackingBehavior.NoTracking;
+
+        Assert.Single(dbContext.RefreshTokens.Where(r => 
+            r.TokenHash == firstReplacement.TokenHash));
+
+        Assert.Empty(dbContext.RefreshTokens.Where(r => 
+            r.TokenHash == secondReplacement.TokenHash));
+        
+        Assert.Single(dbContext.RefreshTokens.Where(r =>
+            r.TokenHash == firstToken.TokenHash &&
+            r.ReplacedByTokenHash == firstReplacement.TokenHash));
+    }
+    
     [Fact]
     public async Task Refresh_WithReusedRefreshToken_ShouldReturnUnauthorized()
     {

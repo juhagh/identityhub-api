@@ -1,4 +1,5 @@
 using IdentityHub.Application.Common.Errors;
+using IdentityHub.Application.Common.Exceptions;
 using IdentityHub.Application.Common.Interfaces;
 using IdentityHub.Application.Common.Models;
 using IdentityHub.Application.Common.Options;
@@ -106,7 +107,15 @@ public sealed class RefreshTokenUseCase
             replacedByTokenHash: newRefreshToken.TokenHash);
         
         await _refreshTokenRepository.AddAsync(newRefreshToken, ct);
-        await _refreshTokenRepository.SaveChangesAsync(ct);
+
+        try
+        {
+            await _refreshTokenRepository.SaveChangesAsync(ct);
+        }
+        catch (RefreshTokenUpdateConcurrencyException e)
+        {
+            return Result<AuthenticationResult>.Failure(TokenErrors.InvalidRefreshToken);
+        }
         
         return Result<AuthenticationResult>.Success(new AuthenticationResult
         (

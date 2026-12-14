@@ -1,3 +1,4 @@
+using IdentityHub.Application.Common.Exceptions;
 using IdentityHub.Application.Common.Interfaces;
 using IdentityHub.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
@@ -36,6 +37,13 @@ internal sealed class RefreshTokenRepository : IRefreshTokenRepository
 
     public async Task SaveChangesAsync(CancellationToken ct = default)
     {
-        await _dbContext.SaveChangesAsync(ct);
+        try
+        {
+            await _dbContext.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException e)
+        {
+            throw new RefreshTokenUpdateConcurrencyException(e.Message, e);
+        }
     }
 }
