@@ -1,5 +1,5 @@
+using IdentityHub.Application.Common.Exceptions;
 using IdentityHub.Application.Common.Interfaces;
-using IdentityHub.Application.Common.Results;
 
 namespace IdentityHub.Application.Features.Logout;
 
@@ -34,6 +34,15 @@ public sealed class LogoutUserUseCase
             return;
 
         refreshToken.Revoke(_timeProvider.GetUtcNow().UtcDateTime);
-        await _refreshTokenRepository.SaveChangesAsync(ct);
+
+        try
+        {
+            await _refreshTokenRepository.SaveChangesAsync(ct);
+        }
+        catch (RefreshTokenUpdateConcurrencyException)
+        {
+            // no-op, another request revoked this token first (rotation or another logout),
+            // so logout's goal is already met.
+        }
     }
 }

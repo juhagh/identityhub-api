@@ -1,7 +1,9 @@
+using IdentityHub.Application.Common.Exceptions;
 using IdentityHub.Application.Common.Interfaces;
 using IdentityHub.Application.Features.Logout;
 using IdentityHub.Domain.Entities;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 
 namespace IdentityHub.Application.Tests;
 
@@ -114,6 +116,51 @@ public sealed class LogoutUserUseCaseTests
             Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task HandleAsync_ShouldCompleteWithoutException_WhenTokenIsRevokedConcurrently()
+    {
+        var userId = Guid.NewGuid();
+        var utcNow = FixedUtcNow.UtcDateTime;
+        var sessionStartedAt = utcNow.AddDays(-2);
+        var issuedAt = utcNow.AddDays(-1);
+        var refreshTokenValue = "refresh-token-value";
+        var refreshTokenHash = "refresh-token-hash";
+        
+        var refreshToken = RefreshToken.Issue(
+            userId: userId,
+            refreshTokenHash: refreshTokenHash,
+            expiresAt: utcNow.AddDays(7),
+            sessionStartedAt: sessionStartedAt,
+            issuedAt: issuedAt);
+
+        _tokenService
+            .HashToken(refreshTokenValue)
+            .Returns(refreshTokenHash);
+        
+        _refreshTokenRepository
+            .GetByTokenHashAsync(
+                refreshTokenHash,
+                Arg.Any<CancellationToken>())
+            .Returns(refreshToken);
+        
+        _refreshTokenRepository
+            .SaveChangesAsync(
+                Arg.Any<CancellationToken>())
+            .ThrowsAsync(new RefreshTokenUpdateConcurrencyException());
+
+        var exception = await Record.ExceptionAsync(() => _sut.HandleAsync(refreshTokenValue, CancellationToken.None));
+        Assert.Null(exception);
+        
+        await _refreshTokenRepository
+            .Received(1)
+            .GetByTokenHashAsync(
+                refreshTokenHash,
+                Arg.Any<CancellationToken>());
+        
+        await _refreshTokenRepository.Received(1).SaveChangesAsync(
+            Arg.Any<CancellationToken>());
+    }
+    
     [Fact]
     public async Task HandleAsync_WhenTokenDoesNotExist_ShouldReturnSuccess()
     {
