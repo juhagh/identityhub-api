@@ -19,8 +19,10 @@ internal static class AuthTestHelper
         var registerResponse = await client.PostAsJsonAsync(
             "auth/register",
             registerPayload);
-
         Assert.Equal(HttpStatusCode.Created, registerResponse.StatusCode);
+        
+        var registerResponseBody = await registerResponse.Content.ReadFromJsonAsync<RegisterResponse>();
+        Assert.NotNull(registerResponseBody);
         
         // Login to get the token
         var loginPayload = new { email = email, password = TestPassword };
@@ -37,7 +39,8 @@ internal static class AuthTestHelper
         return new AuthenticatedTestUser(
             email, 
             loginTokenData.AccessToken, 
-            loginTokenData.RefreshToken);
+            loginTokenData.RefreshToken,
+            registerResponseBody.UserId);
     }
 
     public static string HashToken(string token)
@@ -54,5 +57,6 @@ internal static class AuthTestHelper
     internal sealed record AuthenticatedTestUser(
         string Email,
         string AccessToken,
-        string RefreshToken);
+        string RefreshToken,
+        Guid UserId);
 }

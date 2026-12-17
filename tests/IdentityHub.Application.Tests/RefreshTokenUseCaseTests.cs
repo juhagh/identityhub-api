@@ -143,10 +143,6 @@ public sealed class RefreshTokenUseCaseTests
 
         await _refreshTokenRepository.Received(1).SaveChangesAsync(
             Arg.Any<CancellationToken>());
-        
-        await _refreshTokenRepository
-            .DidNotReceiveWithAnyArgs()
-            .GetActiveByUserIdAsync(default, default, default);
     }
     
     [Fact]
@@ -158,27 +154,19 @@ public sealed class RefreshTokenUseCaseTests
         var revokedRefreshTokenValue = "revoked-refresh-token-value";
 
         var revokedRefreshToken = CreateToken(userId: userId, sessionStartedAt: utcNow.AddDays(-2));
-        var firstRefreshToken = CreateToken(userId: userId, sessionStartedAt: utcNow.AddDays(-2));
-        var secondRefreshToken = CreateToken(userId: userId, sessionStartedAt: utcNow.AddDays(-1));
         
         revokedRefreshToken.Revoke(
             revokedAt: utcNow, 
-            replacedByTokenHash: firstRefreshToken.TokenHash);
-    
-        IReadOnlyList<RefreshToken> activeRefreshTokens = 
-        [
-            firstRefreshToken, 
-            secondRefreshToken
-        ];
+            replacedByTokenHash: "replacement-token");
         
         ArrangeStoredToken(revokedRefreshTokenValue, revokedRefreshToken);
     
         _refreshTokenRepository
-            .GetActiveByUserIdAsync(
+            .RevokeAllActiveByUserIdAsync(
                 userId,
                 utcNow,
                 Arg.Any<CancellationToken>())
-            .Returns(activeRefreshTokens);
+            .Returns(2);
         
         // Act
         var result = await _sut.HandleAsync(
@@ -190,32 +178,23 @@ public sealed class RefreshTokenUseCaseTests
     
         var error = Assert.Single(result.Errors);
         Assert.Equal(TokenErrors.InvalidRefreshToken, error);
-        
-        Assert.All(
-            activeRefreshTokens, 
-            token => Assert.True(token.IsRevoked));
-        
+
         await _refreshTokenRepository
             .Received(1)
-            .GetActiveByUserIdAsync(
-                userId,
-                utcNow,
-                Arg.Any<CancellationToken>());
+            .RevokeAllActiveByUserIdAsync(userId, utcNow, CancellationToken.None);
         
         await _refreshTokenRepository
-            .DidNotReceive()
-            .AddAsync(
-                Arg.Any<RefreshToken>(),
-                Arg.Any<CancellationToken>());
+            .DidNotReceiveWithAnyArgs()
+            .AddAsync(default, default);
         
         await _refreshTokenRepository
-            .Received(1)
+            .DidNotReceiveWithAnyArgs()
             .SaveChangesAsync(
-            Arg.Any<CancellationToken>());
+            default);
         
         await _identityService
-            .DidNotReceive()
-            .GetEmailAsync(Arg.Any<Guid>());
+            .DidNotReceiveWithAnyArgs()
+            .GetEmailAsync(default);
         
         _tokenService
             .DidNotReceive()

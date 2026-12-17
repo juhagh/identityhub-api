@@ -47,17 +47,10 @@ public sealed class RefreshTokenUseCase
         // Reuse detected
         if (refreshToken.IsRevoked)
         {
-            var activeTokens = await _refreshTokenRepository.GetActiveByUserIdAsync(
+            await _refreshTokenRepository.RevokeAllActiveByUserIdAsync(
                 refreshToken.UserId,
                 utcNow,
                 ct);
-            foreach (var activeToken in activeTokens)
-            {
-                activeToken.Revoke(
-                    revokedAt: utcNow);
-            }
-            // Persist changes on failure path as an alarm response
-            await _refreshTokenRepository.SaveChangesAsync(ct);
 
             return Result<AuthenticationResult>.Failure(TokenErrors.InvalidRefreshToken);
         }
@@ -112,8 +105,10 @@ public sealed class RefreshTokenUseCase
         {
             await _refreshTokenRepository.SaveChangesAsync(ct);
         }
-        catch (RefreshTokenUpdateConcurrencyException e)
+        catch (RefreshTokenUpdateConcurrencyException)
         {
+            // lost a concurrent rotation of the same token;
+            // return a plain failure and don't treat it as reuse.
             return Result<AuthenticationResult>.Failure(TokenErrors.InvalidRefreshToken);
         }
         

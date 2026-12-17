@@ -1,6 +1,6 @@
 namespace IdentityHub.Application.Common.Exceptions;
 
-public class RefreshTokenUpdateConcurrencyException : Exception
+public sealed class RefreshTokenUpdateConcurrencyException : Exception
 {
     public RefreshTokenUpdateConcurrencyException()
     {

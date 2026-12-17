@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using IdentityHub.Application.Common.Exceptions;
 using IdentityHub.Application.Common.Interfaces;
 using IdentityHub.Domain.Entities;
@@ -20,16 +21,6 @@ internal sealed class RefreshTokenRepository : IRefreshTokenRepository
             .SingleOrDefaultAsync(rt => rt.TokenHash == tokenHash, ct);
     }
 
-    public async Task<IReadOnlyList<RefreshToken>> GetActiveByUserIdAsync(Guid userId, DateTime utcNow, CancellationToken ct = default)
-    {
-        return await _dbContext.RefreshTokens
-            .Where(token => token.UserId == userId &&
-                            // Must mirror RefreshToken.IsActive
-                            token.RevokedAt == null &&
-                            token.ExpiresAt > utcNow)
-            .ToListAsync(ct);
-    }
-
     public async Task AddAsync(RefreshToken refreshToken, CancellationToken ct = default)
     {
         await _dbContext.RefreshTokens.AddAsync(refreshToken, ct);
@@ -45,5 +36,22 @@ internal sealed class RefreshTokenRepository : IRefreshTokenRepository
         {
             throw new RefreshTokenUpdateConcurrencyException(e.Message, e);
         }
+    }
+
+    public async Task<int> RevokeAllActiveByUserIdAsync(Guid userId, DateTime revokedAt, CancellationToken ct = default)
+    {
+        return await _dbContext.RefreshTokens
+            .Where(ActiveForUserAt(userId, revokedAt))
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(p => p.RevokedAt, revokedAt), cancellationToken: ct);
+    }
+
+    private static Expression<Func<RefreshToken, bool>> ActiveForUserAt(Guid userId, DateTime at)
+    {
+        return token =>
+            token.UserId == userId &&
+            // Must mirror RefreshToken.IsActiveAt
+            token.RevokedAt == null &&
+            token.ExpiresAt > at;
     }
 }

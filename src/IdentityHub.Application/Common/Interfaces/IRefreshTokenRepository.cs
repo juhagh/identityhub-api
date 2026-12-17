@@ -5,7 +5,7 @@ namespace IdentityHub.Application.Common.Interfaces;
 public interface IRefreshTokenRepository
 {
     Task<RefreshToken?> GetByTokenHashAsync(string tokenHash, CancellationToken ct = default);
-    Task<IReadOnlyList<RefreshToken>> GetActiveByUserIdAsync(Guid userId, DateTime utcNow, CancellationToken ct = default);
     Task AddAsync(RefreshToken refreshToken, CancellationToken ct = default);
     Task SaveChangesAsync(CancellationToken ct = default);
+    Task<int> RevokeAllActiveByUserIdAsync(Guid userId, DateTime revokedAt, CancellationToken ct = default);
 }
