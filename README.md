@@ -7,9 +7,9 @@
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](https://www.docker.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-A .NET 10 authentication API covering registration, JWT access tokens and renewable refresh-token sessions. The main focus is the refresh-token lifecycle: rotation on every refresh, reuse detection, hashed storage, a sliding window with an absolute session cap, and revocation across multiple logins.
+A .NET 10 authentication API covering registration, JWT access tokens and renewable refresh-token sessions. The main focus is the refresh-token lifecycle: rotation on every refresh, reuse detection, hashed storage, concurrency-safe rotation, a sliding window with an absolute session cap, and revocation across multiple logins.
 
-The solution uses a layered architecture (API, Application, Domain, Infrastructure), PostgreSQL via EF Core, Docker Compose for local development, 65 unit and integration tests, and a GitHub Actions build-and-test pipeline.
+The solution uses a layered architecture (API, Application, Domain, Infrastructure), PostgreSQL via EF Core, Docker Compose for local development, 67 unit and integration tests, and a GitHub Actions build-and-test pipeline.
 
 ## Key engineering decisions
 
@@ -18,7 +18,8 @@ The solution uses a layered architecture (API, Application, Domain, Infrastructu
 - **Sliding expiry with an absolute cap.** Each refresh extends the session, but never past 30 days from the original login. `SessionStartedAt` is carried through every rotation to enforce this.
 - **Token rules live in the domain.** `RefreshToken` owns issuance, expiry and revocation logic, and the Domain project has no external package dependencies.
 - **Injected time.** Use cases and token generation take `TimeProvider`, so expiry scenarios are tested with a fixed clock.
-- **Atomic rotation.** Revoking the old token and adding its replacement is saved in a single `SaveChangesAsync` call.
+- **Concurrency-safe rotation.** PostgreSQL's `xmin` system column is mapped as an optimistic concurrency token, so if two requests rotate the same refresh token at once, exactly one commits and the other gets a `401`. A session can never fork into two valid tokens.
+- **Set-based revocation.** Logout-all and reuse detection revoke every active session in a single `UPDATE` statement, so revocation is all-or-nothing and can't be undone by a concurrent rotation.
 
 ## Quick start
 
@@ -57,6 +58,7 @@ Use cases depend on `IIdentityService`, `ITokenService` and `IRefreshTokenReposi
 - Email and password login returning a JWT access token and an opaque refresh token
 - Refresh-token rotation, reuse detection and an absolute session limit
 - Refresh tokens stored as SHA-256 hashes, never as raw values
+- Concurrent refreshes of the same token: exactly one succeeds
 - Logout of a single session, or of all sessions for the authenticated user
 - `/users/me` returning the current user's ID, email and roles from the token
 - Validation problems and Problem Details responses for failures
@@ -85,7 +87,7 @@ On refresh:
 3. Load the user's current email and roles and generate a new token pair.
 4. Carry `SessionStartedAt` over to the replacement token.
 5. Revoke the old token and record the replacement's hash in `ReplacedByTokenHash`.
-6. Save both changes in one `SaveChangesAsync` call.
+6. Save both changes in one `SaveChangesAsync` call. The update of the old token is guarded by its `xmin` value, so the save fails if the row changed after it was read.
 
 The replacement's expiry is:
 
@@ -104,9 +106,24 @@ A plain, unsalted SHA-256 is enough here. Salts and slow hashes exist to protect
 
 The `HashRefreshTokens` migration renames the columns and hashes existing rows in place with PostgreSQL's built-in `sha256`, so sessions issued before the change keep working after an upgrade.
 
+### Concurrent requests
+
+Rotation reads a token and writes its replacement in two steps, so two requests carrying the same token could both pass the "not revoked" check. Without protection, both would commit, leaving one session with two valid children and reuse detection unable to see it.
+
+The `RefreshTokens` entity maps PostgreSQL's `xmin` system column as a row version through an EF Core shadow property, so the Domain entity is unchanged. EF Core adds `AND xmin = <value read>` to the `UPDATE` of the old token. The first request commits and changes `xmin`; the second matches no row, and its whole save (revocation plus the new token's `INSERT`) is rolled back. The repository translates EF Core's `DbUpdateConcurrencyException` into an Application-level exception, so Application never references EF Core.
+
+| Request that loses the race | Outcome |
+| --- | --- |
+| Refresh | `401 Tokens.InvalidRefreshToken`. Losing a race is not treated as reuse, so the user's other sessions are left alone. |
+| Logout | `204`. Another request already revoked the token, so logout's goal is met. |
+
+Logout-all and reuse detection don't load tokens at all. They run one set-based `UPDATE` that revokes every active token for the user, so there is no per-row version check that can fail. Because the statement changes `xmin` on every row it touches, a rotation that read one of those tokens earlier fails its own check and cannot leave a surviving child token.
+
+`xmin` already exists on every PostgreSQL table, so the `AddRefreshTokenConcurrencyToken` migration is intentionally empty: it only records the concurrency token in the EF Core model.
+
 ### Reuse detection
 
-If a revoked refresh token is submitted to `/auth/refresh`, all active refresh tokens for that user are revoked across every session, the revocations are saved, and the request returns `401`. This applies to tokens revoked by logout as well as by rotation, so a client should always discard its old refresh token after a successful refresh.
+If a revoked refresh token is submitted to `/auth/refresh`, all active refresh tokens for that user are revoked across every session in a single `UPDATE`, and the request returns `401`. This applies to tokens revoked by logout as well as by rotation, so a client should always discard its old refresh token after a successful refresh.
 
 Missing, unknown, expired and revoked refresh tokens all return the same error code (`Tokens.InvalidRefreshToken`), and unknown users and wrong passwords both return `Users.InvalidCredentials`, so responses don't reveal which case occurred.
 
@@ -115,7 +132,7 @@ Missing, unknown, expired and revoked refresh tokens all return the same error c
 | Endpoint | Behaviour |
 | --- | --- |
 | `POST /auth/logout` | Revokes the submitted refresh token. Missing, unknown or already revoked tokens are a no-op. Always returns `204`. |
-| `POST /auth/logout-all` | Requires a bearer token. Revokes every active refresh token for the `sub` user in one save. Returns `204`. |
+| `POST /auth/logout-all` | Requires a bearer token. Revokes every active refresh token for the `sub` user in a single `UPDATE` statement. Returns `204`. |
 
 Access tokens are not denylisted, so an issued access token stays valid until it expires (15 minutes by default). Logout ends the renewable session.
 
@@ -224,14 +241,16 @@ curl -i -X POST http://localhost:8080/auth/logout-all \
 
 ## Testing
 
-65 xUnit tests across four projects:
+67 xUnit tests across four projects:
 
 | Project | Tests | Focus |
 | --- | ---: | --- |
 | `IdentityHub.Domain.Tests` | 7 | Refresh-token issuance guards, state and revocation |
-| `IdentityHub.Application.Tests` | 25 | Login, rotation, expiry, absolute session limit, reuse detection, logout and logout-all; hashing before every lookup and store; missing-token handling |
+| `IdentityHub.Application.Tests` | 25 | Login, rotation, expiry, absolute session limit, reuse detection, logout and logout-all; hashing before every lookup and store; missing-token handling; lost rotation races and concurrent logout |
 | `IdentityHub.Infrastructure.Tests` | 8 | JWT claims, issuer/audience/signature, expiry, refresh-token format, and SHA-256 hashing against a known value |
-| `IdentityHub.API.Tests` | 25 | End-to-end HTTP flows: registration, login, refresh, logout, protected endpoints, reuse invalidating a replacement token, logout across two sessions, and a database check that only token hashes are stored |
+| `IdentityHub.API.Tests` | 27 | End-to-end HTTP flows: registration, login, refresh, logout, protected endpoints, reuse invalidating a replacement token, logout across two sessions, and a database check that only token hashes are stored. Repository tests against PostgreSQL: two sessions rotating the same token (only one replacement persists) and set-based revocation scoped to one user |
+
+The concurrency test is deterministic: it loads the same token in two separate `DbContext` scopes, rotates it in both, and saves them one after the other, rather than relying on the timing of parallel HTTP requests.
 
 The API tests run against a real PostgreSQL database through `WebApplicationFactory`. They use the dedicated `postgres-test` service on port `5433`, and clear user data on startup, so don't point them at another database.
 
@@ -298,7 +317,7 @@ tests/
 
 Planned next:
 
-- Add a concurrency token to rotation so two simultaneous refreshes of the same token can't both succeed
+- A short grace period for near-simultaneous refreshes of the same token (for example, two browser tabs), so the second request gets a usable token pair instead of a `401`
 - Account lockout after repeated failed logins, and rate limiting on the auth endpoints
 - A cleanup job for expired and revoked tokens
 
