@@ -5,6 +5,7 @@ COPY src/IdentityHub.Domain/IdentityHub.Domain.csproj src/IdentityHub.Domain/
 COPY src/IdentityHub.Application/IdentityHub.Application.csproj src/IdentityHub.Application/
 COPY src/IdentityHub.Infrastructure/IdentityHub.Infrastructure.csproj src/IdentityHub.Infrastructure/
 COPY src/IdentityHub.API/IdentityHub.API.csproj src/IdentityHub.API/
+COPY Directory.Build.props Directory.Packages.props ./
 
 RUN dotnet restore src/IdentityHub.API/IdentityHub.API.csproj
 

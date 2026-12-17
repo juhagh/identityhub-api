@@ -20,6 +20,7 @@ The solution uses a layered architecture (API, Application, Domain, Infrastructu
 - **Injected time.** Use cases and token generation take `TimeProvider`, so expiry scenarios are tested with a fixed clock.
 - **Concurrency-safe rotation.** PostgreSQL's `xmin` system column is mapped as an optimistic concurrency token, so if two requests rotate the same refresh token at once, exactly one commits and the other gets a `401`. A session can never fork into two valid tokens.
 - **Set-based revocation.** Logout-all and reuse detection revoke every active session in a single `UPDATE` statement, so revocation is all-or-nothing and can't be undone by a concurrent rotation.
+- **Vulnerable dependencies fail the build.** NuGet audits every package, including transitive ones, and any known advisory is treated as an error, so a vulnerable package can't be restored locally or in CI. Package versions are managed centrally in one file, with transitive pinning for patched packages that come in indirectly.
 
 ## Quick start
 
@@ -277,6 +278,15 @@ dotnet test IdentityHub.slnx --collect:"XPlat Code Coverage"
 
 GitHub Actions (`.github/workflows/ci.yml`) runs on every push and pull request to `main`. It starts a `postgres:18-alpine` service on port `5433`, then restores, builds in Release and runs the full test suite.
 
+Restore runs a NuGet vulnerability audit over direct and transitive packages. Advisories of any severity (`NU1901`–`NU1904`) are configured as errors in `Directory.Build.props`, so the pipeline fails as soon as a package with a known vulnerability is introduced or a new advisory is published for an existing one.
+
+## Dependency management
+
+- **Central Package Management.** Every package version lives in `Directory.Packages.props`; project files list only the packages they use, so all projects stay on the same version of each package.
+- **Transitive pinning.** `CentralPackageTransitivePinningEnabled` lets a central version override an indirect dependency. `Microsoft.Bcl.Cryptography` is pinned this way to a patched release, because the latest `Microsoft.IdentityModel` packages still pull in a vulnerable version.
+- **Shared build settings.** Target framework, nullable reference types, implicit usings and the audit rules are defined once in `Directory.Build.props`.
+- **Staying on .NET 10 (LTS).** Security updates are taken as patch releases within 10.0.x rather than major-version upgrades.
+
 ## Tech stack
 
 | Area | Technology |
@@ -287,11 +297,13 @@ GitHub Actions (`.github/workflows/ci.yml`) runs on every push and pull request 
 | Tokens | JWT bearer authentication, Microsoft.IdentityModel.JsonWebTokens, HMAC-SHA256 |
 | API description | ASP.NET Core OpenAPI |
 | Tests | xUnit, NSubstitute, WebApplicationFactory, Coverlet |
-| Build and CI | Multi-stage Dockerfile, Docker Compose, GitHub Actions |
+| Build and CI | Multi-stage Dockerfile, Docker Compose, GitHub Actions, NuGet Central Package Management and vulnerability auditing |
 
 ## Project structure
 
 ```text
+Directory.Build.props        # Shared build settings and NuGet audit rules
+Directory.Packages.props     # Central package versions
 src/
   IdentityHub.API/
     Endpoints/Auth/          # Auth contracts and routes
