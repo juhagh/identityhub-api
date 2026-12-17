@@ -1,6 +1,5 @@
 using IdentityHub.Application.Common.Interfaces;
 using IdentityHub.Application.Features.LogoutAll;
-using IdentityHub.Domain.Entities;
 using NSubstitute;
 
 namespace IdentityHub.Application.Tests;
@@ -26,117 +25,23 @@ public sealed class LogoutAllSessionsUseCaseTests
     }
     
     [Fact]
-    public async Task HandleAsync_WhenUserHasOneActiveToken_ShouldRevokeTokenAndSave()
+    public async Task HandleAsync_ShouldRevokeAllActiveTokensForUser_InOneCall()
     {
         var userId = Guid.NewGuid();
         var utcNow = FixedUtcNow.UtcDateTime;
-        var sessionStartedAt = utcNow.AddDays(-2);
-        var issuedAt = utcNow.AddDays(-1);
-        var refreshTokenHash = "refresh-token-hash";
-
-        var refreshToken = RefreshToken.Issue(
-            userId: userId,
-            refreshTokenHash: refreshTokenHash,
-            expiresAt: utcNow.AddDays(7),
-            sessionStartedAt: sessionStartedAt,
-            issuedAt: issuedAt);
 
         _refreshTokenRepository
-            .GetActiveByUserIdAsync(
-                userId,
-                utcNow,
-                Arg.Any<CancellationToken>())
-            .Returns(new List<RefreshToken> { refreshToken });
+            .RevokeAllActiveByUserIdAsync(userId, utcNow, CancellationToken.None)
+            .Returns(1);
 
         await _sut.HandleAsync(userId, CancellationToken.None);
-        Assert.True(refreshToken.IsRevoked);
-        Assert.Equal(utcNow, refreshToken.RevokedAt);
 
         await _refreshTokenRepository
             .Received(1)
-            .GetActiveByUserIdAsync(
-                userId,
-                utcNow,
-                Arg.Any<CancellationToken>());
+            .RevokeAllActiveByUserIdAsync(userId, utcNow, Arg.Any<CancellationToken>());
 
-        await _refreshTokenRepository.Received(1).SaveChangesAsync(
-            Arg.Any<CancellationToken>());
-    }
-    
-    [Fact]
-    public async Task HandleAsync_WhenUserHasMultipleActiveTokens_ShouldRevokeAllTokensAndSaveOnce()
-    {
-        var userId = Guid.NewGuid();
-        var utcNow = FixedUtcNow.UtcDateTime;
-        var firstSessionStartedAt = utcNow.AddDays(-2);
-        var secondSessionStartedAt = utcNow.AddDays(-2);
-        var firstIssuedAt = utcNow.AddDays(-1);
-        var secondIssuedAt = utcNow.AddHours(-1);
-        var firstRefreshTokenHash = "first-refresh-token-hash";
-        var secondRefreshTokenHash = "second-refresh-token-hash";
-        
-        var firstRefreshToken = RefreshToken.Issue(
-            userId: userId,
-            refreshTokenHash: firstRefreshTokenHash,
-            expiresAt: utcNow.AddDays(7),
-            sessionStartedAt: firstSessionStartedAt,
-            issuedAt: firstIssuedAt);
-        
-        var secondRefreshToken = RefreshToken.Issue(
-            userId: userId,
-            refreshTokenHash: secondRefreshTokenHash,
-            expiresAt: utcNow.AddDays(7),
-            sessionStartedAt: secondSessionStartedAt,
-            issuedAt: secondIssuedAt);
-        
-        _refreshTokenRepository
-            .GetActiveByUserIdAsync(
-                userId,
-                utcNow,
-                Arg.Any<CancellationToken>())
-            .Returns([firstRefreshToken, secondRefreshToken]);
-        
-        await _sut.HandleAsync(userId, CancellationToken.None);
-        Assert.True(firstRefreshToken.IsRevoked);
-        Assert.True(secondRefreshToken.IsRevoked);
-        Assert.Equal(utcNow, firstRefreshToken.RevokedAt);
-        Assert.Equal(utcNow, secondRefreshToken.RevokedAt);
-        
         await _refreshTokenRepository
-            .Received(1)
-            .GetActiveByUserIdAsync(
-                userId,
-                utcNow,
-                Arg.Any<CancellationToken>());
-        
-        await _refreshTokenRepository.Received(1).SaveChangesAsync(
-            Arg.Any<CancellationToken>());
-    }
-
-    [Fact]
-    public async Task HandleAsync_WhenUserHasNoActiveTokens_ShouldNotSave()
-    {
-        var userId = Guid.NewGuid();
-        var utcNow = FixedUtcNow.UtcDateTime;
-        
-        _refreshTokenRepository
-            .GetActiveByUserIdAsync(
-                userId,
-                utcNow,
-                Arg.Any<CancellationToken>())
-            .Returns([]);
-        
-        await _sut.HandleAsync(userId, CancellationToken.None);
-        
-        await _refreshTokenRepository
-            .Received(1)
-            .GetActiveByUserIdAsync(
-                userId,
-                utcNow,
-                Arg.Any<CancellationToken>());
-        
-        await _refreshTokenRepository
-            .DidNotReceive()
-            .SaveChangesAsync(Arg.Any<CancellationToken>());
+            .DidNotReceiveWithAnyArgs()
+            .SaveChangesAsync(default);
     }
 }

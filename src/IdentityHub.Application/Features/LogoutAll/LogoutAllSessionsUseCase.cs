@@ -18,18 +18,6 @@ public sealed class LogoutAllSessionsUseCase
     public async Task HandleAsync(Guid userId, CancellationToken ct)
     {
         var utcNow = _timeProvider.GetUtcNow().UtcDateTime;
-        
-        var activeRefreshTokens = 
-            await _refreshTokenRepository.GetActiveByUserIdAsync(userId, utcNow, ct);
-        
-        if (activeRefreshTokens.Count is 0)
-            return;
-
-        foreach (var token in activeRefreshTokens)
-        {
-            token.Revoke(utcNow);
-        }
-        
-        await _refreshTokenRepository.SaveChangesAsync(ct);
+        await _refreshTokenRepository.RevokeAllActiveByUserIdAsync(userId, utcNow, ct);
     }
 }

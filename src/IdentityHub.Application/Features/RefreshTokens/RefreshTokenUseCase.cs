@@ -1,4 +1,5 @@
 using IdentityHub.Application.Common.Errors;
+using IdentityHub.Application.Common.Exceptions;
 using IdentityHub.Application.Common.Interfaces;
 using IdentityHub.Application.Common.Models;
 using IdentityHub.Application.Common.Options;
@@ -46,17 +47,10 @@ public sealed class RefreshTokenUseCase
         // Reuse detected
         if (refreshToken.IsRevoked)
         {
-            var activeTokens = await _refreshTokenRepository.GetActiveByUserIdAsync(
+            await _refreshTokenRepository.RevokeAllActiveByUserIdAsync(
                 refreshToken.UserId,
                 utcNow,
                 ct);
-            foreach (var activeToken in activeTokens)
-            {
-                activeToken.Revoke(
-                    revokedAt: utcNow);
-            }
-            // Persist changes on failure path as an alarm response
-            await _refreshTokenRepository.SaveChangesAsync(ct);
 
             return Result<AuthenticationResult>.Failure(TokenErrors.InvalidRefreshToken);
         }
@@ -106,7 +100,17 @@ public sealed class RefreshTokenUseCase
             replacedByTokenHash: newRefreshToken.TokenHash);
         
         await _refreshTokenRepository.AddAsync(newRefreshToken, ct);
-        await _refreshTokenRepository.SaveChangesAsync(ct);
+
+        try
+        {
+            await _refreshTokenRepository.SaveChangesAsync(ct);
+        }
+        catch (RefreshTokenUpdateConcurrencyException)
+        {
+            // lost a concurrent rotation of the same token;
+            // return a plain failure and don't treat it as reuse.
+            return Result<AuthenticationResult>.Failure(TokenErrors.InvalidRefreshToken);
+        }
         
         return Result<AuthenticationResult>.Success(new AuthenticationResult
         (

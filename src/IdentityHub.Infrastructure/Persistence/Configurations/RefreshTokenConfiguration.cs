@@ -16,6 +16,8 @@ public sealed class RefreshTokenConfiguration : IEntityTypeConfiguration<Refresh
         builder.HasIndex(b => b.TokenHash).IsUnique();
         builder.Property(b => b.ReplacedByTokenHash)
             .HasMaxLength(128);
+        // Version is a concurrency token so two rotations of the same token can't both commit
+        builder.Property<uint>("Version").IsRowVersion();
         builder.HasOne<ApplicationUser>()
             .WithMany()
             .HasForeignKey(rt => rt.UserId)
