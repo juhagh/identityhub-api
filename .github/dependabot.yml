@@ -6,6 +6,8 @@ updates:
       interval: "weekly"
       day: "monday"
       timezone: "Australia/Melbourne"
+    cooldown:
+      default-days: 3
 
     groups:
       dotnet:
@@ -15,6 +17,7 @@ updates:
           - Microsoft.Extensions.*
           - Npgsql.*
           - Microsoft.Bcl.Cryptography
+          - dotnet-ef
 
       dotnet-security:
         applies-to: security-updates
@@ -24,6 +27,7 @@ updates:
           - Microsoft.Extensions.*
           - Npgsql.*
           - Microsoft.Bcl.Cryptography
+          - dotnet-ef
 
       test-tooling:
         patterns:
@@ -44,6 +48,8 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "Microsoft.OpenApi"
         update-types: ["version-update:semver-major"]
+      - dependency-name: "dotnet-ef"
+        update-types: ["version-update:semver-major"]
       - dependency-name: "Npgsql.*"
         update-types: ["version-update:semver-major"]
 
@@ -57,6 +63,8 @@ updates:
       actions:
         patterns:
           - "*"
+    cooldown:
+      default-days: 3
 
   - package-ecosystem: "docker"
     directory: "/"
@@ -64,3 +72,7 @@ updates:
       interval: "weekly"
       day: "monday"
       timezone: "Australia/Melbourne"
+    groups:
+      actions:
+        patterns:
+          - "*"
