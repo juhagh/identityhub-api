@@ -73,6 +73,10 @@ updates:
       day: "monday"
       timezone: "Australia/Melbourne"
     groups:
-      actions:
+      docker-images:
         patterns:
           - "*"
+    # Stay on .NET 10 (LTS): no major-version image updates
+    ignore:
+      - dependency-name: "dotnet/*"
+        update-types: ["version-update:semver-major"]
