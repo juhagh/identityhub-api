@@ -1,6 +1,7 @@
 # IdentityHub
 
 [![CI](https://github.com/juhagh/identityhub-api/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/juhagh/identityhub-api/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/juhagh/identityhub-api/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/juhagh/identityhub-api/actions/workflows/codeql.yml)
 [![.NET](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet)](https://dotnet.microsoft.com)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-18-336791?logo=postgresql&logoColor=white)](https://www.postgresql.org)
 [![JWT](https://img.shields.io/badge/Auth-JWT-000000?logo=jsonwebtokens&logoColor=white)](https://jwt.io)
@@ -21,6 +22,7 @@ The solution uses a layered architecture (API, Application, Domain, Infrastructu
 - **Concurrency-safe rotation.** PostgreSQL's `xmin` system column is mapped as an optimistic concurrency token, so if two requests rotate the same refresh token at once, exactly one commits and the other gets a `401`. A session can never fork into two valid tokens.
 - **Set-based revocation.** Logout-all and reuse detection revoke every active session in a single `UPDATE` statement, so revocation is all-or-nothing and can't be undone by a concurrent rotation.
 - **Vulnerable dependencies fail the build.** NuGet audits every package, including transitive ones, and any known advisory is treated as an error, so a vulnerable package can't be restored locally or in CI. Package versions are managed centrally in one file, with transitive pinning for patched packages that come in indirectly.
+- **Pinned, automatically updated dependencies.** GitHub Actions are pinned to full commit SHAs and Docker base images to digests, so a moved tag can't change what runs. Dependabot proposes updates weekly, and CodeQL scans every pull request.
 
 ## Quick start
 
@@ -280,6 +282,22 @@ GitHub Actions (`.github/workflows/ci.yml`) runs on every push and pull request 
 
 Restore runs a NuGet vulnerability audit over direct and transitive packages. Advisories of any severity (`NU1901`–`NU1904`) are configured as errors in `Directory.Build.props`, so the pipeline fails as soon as a package with a known vulnerability is introduced or a new advisory is published for an existing one.
 
+## Supply-chain security
+
+| Control | What it does |
+| --- | --- |
+| NuGet audit as errors | Restore fails on any package, direct or transitive, with a known advisory |
+| Dependabot | Weekly update PRs for NuGet packages, GitHub Actions and Docker base images (`.github/dependabot.yml`) |
+| CodeQL | Static analysis of the C# code with the `security-extended` query suite on every push and pull request to `main`, plus a weekly scheduled scan |
+| SHA-pinned actions | Every `uses:` references a full commit SHA, with the release tag in a comment for readability and Dependabot updates |
+| Digest-pinned images | The Dockerfile's `sdk` and `aspnet` base images are pinned by digest, so builds are reproducible and base-image changes arrive as reviewed PRs |
+| Least-privilege workflows | Each job declares only the token permissions it needs, and checkout doesn't keep the token in the workspace |
+| Secret scanning | GitHub secret scanning with push protection blocks commits that contain credentials |
+
+Dependabot groups the ASP.NET Core, EF Core, Microsoft.Extensions and Npgsql packages so they always update together, because these packages set minimum versions for each other and NuGet fails the restore (`NU1605`) if one moves without the others. Major-version updates for the framework packages are ignored, keeping the project on .NET 10 (LTS).
+
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
 ## Dependency management
 
 - **Central Package Management.** Every package version lives in `Directory.Packages.props`; project files list only the packages they use, so all projects stay on the same version of each package.
@@ -297,13 +315,17 @@ Restore runs a NuGet vulnerability audit over direct and transitive packages. Ad
 | Tokens | JWT bearer authentication, Microsoft.IdentityModel.JsonWebTokens, HMAC-SHA256 |
 | API description | ASP.NET Core OpenAPI |
 | Tests | xUnit, NSubstitute, WebApplicationFactory, Coverlet |
-| Build and CI | Multi-stage Dockerfile, Docker Compose, GitHub Actions, NuGet Central Package Management and vulnerability auditing |
+| Build and CI | Multi-stage Dockerfile, Docker Compose, GitHub Actions, NuGet Central Package Management and vulnerability auditing, Dependabot, CodeQL |
 
 ## Project structure
 
 ```text
+.github/
+  workflows/                 # CI build-and-test, CodeQL analysis
+  dependabot.yml             # Weekly dependency updates
 Directory.Build.props        # Shared build settings and NuGet audit rules
 Directory.Packages.props     # Central package versions
+SECURITY.md                  # Vulnerability reporting policy
 src/
   IdentityHub.API/
     Endpoints/Auth/          # Auth contracts and routes
