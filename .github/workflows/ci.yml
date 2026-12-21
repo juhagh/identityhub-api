@@ -47,3 +47,41 @@ jobs:
 
       - name: Run tests
         run: dotnet test --no-build --configuration Release --verbosity normal
+
+  docker-smoke-test:
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build API docker image
+        run: docker compose build api
+
+      - name: Start stack
+        run: docker compose up -d postgres api
+
+      - name: Run smoke test
+        run: |
+          STATUS=$(curl -f --retry 10 --retry-all-errors --retry-delay 3 -sS http://localhost:8080/auth/register \
+                  -H 'Content-Type: application/json' \
+                  -d '{"email":"demo@example.com","password":"DemoPassword123!"}' -o /dev/null -w '%{http_code}')
+          
+          echo "POST /auth/register returned $STATUS"
+          
+          if [ "$STATUS" -ne 201 ]; then
+            echo "Expected 201"; exit 1
+          fi
+
+      - name: Display logs on failure
+        if: failure()
+        run: docker compose logs
+
+      - name: Cleanup containers on completion
+        if: always()
+        run: docker compose down -v
