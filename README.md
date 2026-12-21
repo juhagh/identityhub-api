@@ -278,7 +278,14 @@ dotnet test IdentityHub.slnx --collect:"XPlat Code Coverage"
 
 ## Continuous integration
 
-GitHub Actions (`.github/workflows/ci.yml`) runs on every push and pull request to `main`. It starts a `postgres:18-alpine` service on port `5433`, then restores, builds in Release and runs the full test suite.
+GitHub Actions (`.github/workflows/ci.yml`) runs two jobs in parallel on every push and pull request to `main`:
+
+| Job | What it checks |
+| --- | --- |
+| `build-test` | Starts a `postgres:18-alpine` service on port `5433`, then restores, builds in Release and runs the full test suite |
+| `docker-smoke-test` | Builds the API image with Docker Compose, starts it with PostgreSQL, and registers a user through `POST /auth/register`, expecting `201 Created`. On failure it prints the container logs |
+
+The smoke test covers what the unit and integration tests can't: the Dockerfile, the base images, startup configuration and migrations against a real database. Base-image updates from Dependabot are therefore verified end to end before merge.
 
 Restore runs a NuGet vulnerability audit over direct and transitive packages. Advisories of any severity (`NU1901`–`NU1904`) are configured as errors in `Directory.Build.props`, so the pipeline fails as soon as a package with a known vulnerability is introduced or a new advisory is published for an existing one.
 
@@ -290,7 +297,7 @@ Restore runs a NuGet vulnerability audit over direct and transitive packages. Ad
 | Dependabot | Weekly update PRs for NuGet packages, GitHub Actions and Docker base images (`.github/dependabot.yml`) |
 | CodeQL | Static analysis of the C# code with the `security-extended` query suite on every push and pull request to `main`, plus a weekly scheduled scan |
 | SHA-pinned actions | Every `uses:` references a full commit SHA, with the release tag in a comment for readability and Dependabot updates |
-| Digest-pinned images | The Dockerfile's `sdk` and `aspnet` base images are pinned by digest, so builds are reproducible and base-image changes arrive as reviewed PRs |
+| Digest-pinned images | The Dockerfile's `sdk` and `aspnet` base images are pinned by digest, so builds are reproducible and base-image changes arrive as reviewed PRs, checked by the Docker smoke test |
 | Least-privilege workflows | Each job declares only the token permissions it needs, and checkout doesn't keep the token in the workspace |
 | Secret scanning | GitHub secret scanning with push protection blocks commits that contain credentials |
 
